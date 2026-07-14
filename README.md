@@ -19,10 +19,4 @@ go build -o zstd-stego .
 
 # Custom-aware client
 ./zstd-stego client http://localhost:8080
-
-# Cloudflare Worker deployment
-cd worker/
-wrangler deploy
 ```
-
-**Cloudflare Worker:** Deployed version serves the same API at `/api/data`, returning zstd-encoded responses with hidden metadata in skippable frames.
