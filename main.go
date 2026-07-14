@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 )
 
@@ -84,13 +83,13 @@ func handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	fmt.Fprintln(w, "ZSTD Steganographic Encoding Demo")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "GET /api/data")
-	fmt.Fprintln(w, "  Returns zstd-compressed JSON with hidden data in skippable frames.")
+	fmt.Fprintln(w, "GET /api/data        → plain JSON (normal client)")
+	fmt.Fprintln(w, "GET /api/data?raw=1  → raw zstd stream with hidden data in skippable frames")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "Use ./zstd-stego client <url> to extract hidden data.")
 }
 
 func handleAPIData(w http.ResponseWriter, r *http.Request) {
-	acceptsZstd := strings.Contains(r.Header.Get("Accept-Encoding"), "zstd")
-
 	// --- build payload ---
 	resp := APIResponse{
 		Status:    "ok",
@@ -98,9 +97,13 @@ func handleAPIData(w http.ResponseWriter, r *http.Request) {
 		Timestamp: time.Now(),
 	}
 
-	if !acceptsZstd {
-		// Fallback: plain JSON for clients that don't accept zstd
+	// ?raw=1 or Accept-Encoding: zstd → return raw zstd stream with hidden data
+	wantRaw := r.URL.Query().Get("raw") == "1"
+
+	if !wantRaw {
+		// Fallback: plain JSON for browsers / normal clients
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
 		json.NewEncoder(w).Encode(resp)
 		return
 	}
@@ -124,8 +127,10 @@ func handleAPIData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Encoding", "zstd")
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", "inline")
+	w.Header().Set("Cache-Control", "no-store, no-transform")
+	w.Header().Set("X-Stego", "zstd-skippable")
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(encoded)))
 	w.Write(encoded)
 }
@@ -140,14 +145,11 @@ func runClient() {
 		baseURL = os.Args[2]
 	}
 
-	req, err := http.NewRequest("GET", baseURL+"/api/data", nil)
+	req, err := http.NewRequest("GET", baseURL+"/api/data?raw=1", nil)
 	if err != nil {
 		log.Fatal(err)
 	}
-	req.Header.Set("Accept-Encoding", "zstd")
 
-	// Go's HTTP transport doesn't understand zstd, so we get raw bytes.
-	// That's exactly what we want — we'll decode them ourselves.
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		log.Fatalf("request failed: %v", err)
@@ -163,9 +165,10 @@ func runClient() {
 	fmt.Println("  🔍 Custom Client — Full Decoder")
 	fmt.Println("═══════════════════════════════════════════════════════")
 	fmt.Printf("  HTTP %d %s\n", resp.StatusCode, resp.Status)
-	fmt.Printf("  Content-Encoding: %s\n", resp.Header.Get("Content-Encoding"))
-	fmt.Printf("  Content-Length:    %d bytes\n", resp.ContentLength)
-	fmt.Printf("  Raw body:          %d bytes\n", len(rawBody))
+	fmt.Printf("  Content-Type:   %s\n", resp.Header.Get("Content-Type"))
+	fmt.Printf("  X-Stego:        %s\n", resp.Header.Get("X-Stego"))
+	fmt.Printf("  Content-Length: %d bytes\n", resp.ContentLength)
+	fmt.Printf("  Raw body:       %d bytes\n", len(rawBody))
 	fmt.Println()
 
 	// peek at first magic
